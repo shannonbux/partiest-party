@@ -1,15 +1,21 @@
 import Link from "next/link";
 import type { ComponentProps } from "react";
 
-type ButtonVariant = "primary" | "secondary" | "danger";
+type ButtonVariant = "primary" | "secondary" | "danger" | "ghost" | "yes";
 
 const base =
-  "inline-flex items-center justify-center rounded-xl px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex items-center justify-center gap-2 rounded-[8px] px-5 py-3 text-[15px] font-semibold transition-colors duration-[180ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] disabled:cursor-not-allowed disabled:opacity-60";
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "bg-zinc-900 text-white hover:bg-zinc-800",
-  secondary: "border border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50",
-  danger: "bg-red-600 text-white hover:bg-red-500",
+  primary:
+    "bg-[var(--cocoa)] text-[var(--paper)] hover:bg-[var(--cocoa-deep)]",
+  secondary:
+    "bg-[var(--paper)] text-[var(--ink)] border border-[var(--line-strong)] hover:bg-[var(--paper-deep)]",
+  danger:
+    "bg-[var(--rust)] text-[var(--paper)] hover:bg-[var(--rust-deep)]",
+  ghost:
+    "bg-transparent text-[var(--ink)] hover:bg-[var(--cocoa-tint)]",
+  yes: "bg-[var(--success)] text-[var(--paper)] hover:bg-[var(--success-deep)]",
 };
 
 export function Button({
@@ -31,4 +37,3 @@ export function ButtonLink({
     <Link {...props} className={`${base} ${variants[variant]} ${className}`} />
   );
 }
-

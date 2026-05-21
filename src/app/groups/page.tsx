@@ -1,7 +1,6 @@
-import { Card } from "@/components/ui/Card";
-import { ButtonLink } from "@/components/ui/Button";
 import Link from "next/link";
 import { getDb } from "@/lib/db";
+import { ButtonLink } from "@/components/ui/Button";
 
 export const dynamic = "force-dynamic";
 
@@ -14,23 +13,48 @@ export default async function GroupsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Card
-        title="Groups"
-        description="Create groups of contacts."
-        actions={<ButtonLink href="/groups/new">New group</ButtonLink>}
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <h1 className="p-h1">Groups</h1>
+          <p className="p-body-sm mt-1">
+            {groups.length === 0
+              ? "Save the usual suspects so one tap invites them all."
+              : `${groups.length} ${groups.length === 1 ? "group" : "groups"}.`}
+          </p>
+        </div>
+        <ButtonLink href="/groups/new" variant="primary">
+          + New group
+        </ButtonLink>
+      </div>
+
+      <div
+        className="overflow-hidden rounded-[8px] border bg-[var(--paper-soft)]"
+        style={{ borderColor: "var(--line)", boxShadow: "var(--shadow-sm)" }}
       >
         {groups.length === 0 ? (
-          <div className="text-sm text-zinc-700">No groups yet.</div>
+          <div className="px-5 py-8 text-center">
+            <p className="p-body-sm">No groups yet.</p>
+          </div>
         ) : (
-          <ul className="divide-y divide-zinc-100">
-            {groups.map((g) => (
-              <li key={g.id} className="flex items-center justify-between gap-4 py-3">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{g.name}</div>
-                </div>
+          <ul>
+            {groups.map((g, i) => (
+              <li
+                key={g.id}
+                className="flex items-center justify-between gap-4 px-5 py-4"
+                style={{
+                  borderTop: i === 0 ? undefined : "1px solid var(--line)",
+                }}
+              >
                 <Link
-                  className="shrink-0 text-sm font-medium text-zinc-900 underline underline-offset-4 hover:text-zinc-700"
                   href={`/groups/${g.id}`}
+                  className="p-body min-w-0 flex-1 truncate font-semibold hover:underline"
+                >
+                  {g.name}
+                </Link>
+                <Link
+                  href={`/groups/${g.id}`}
+                  className="shrink-0 text-[14px] font-medium underline underline-offset-4"
+                  style={{ color: "var(--ink)" }}
                 >
                   View
                 </Link>
@@ -38,7 +62,7 @@ export default async function GroupsPage() {
             ))}
           </ul>
         )}
-      </Card>
+      </div>
     </div>
   );
 }

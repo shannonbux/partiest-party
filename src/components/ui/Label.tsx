@@ -4,8 +4,7 @@ export function Label({ className = "", ...props }: ComponentProps<"label">) {
   return (
     <label
       {...props}
-      className={`text-sm font-medium text-zinc-900 ${className}`}
+      className={`text-[13px] font-medium text-[var(--fg-2)] ${className}`}
     />
   );
 }
-

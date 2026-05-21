@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import type { RsvpStatus } from "@/lib/types";
 
@@ -34,15 +34,13 @@ export async function GET(req: Request) {
       q: url.searchParams.get("q") ?? undefined,
     });
 
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("contact_rsvp_counts")
-      .select(
-        "contact_id, first_name, last_name, phone_e164, note, yes_count, no_count, maybe_count, next_time_count, not_responded_count"
-      );
-
-    if (error) throw new HttpError(500, error.message);
-    let rows = (data ?? []) as ContactStatsRow[];
+    let rows = getDb()
+      .prepare(
+        `select contact_id, first_name, last_name, phone_e164, note,
+                yes_count, no_count, maybe_count, next_time_count, not_responded_count
+         from contact_rsvp_counts`
+      )
+      .all() as ContactStatsRow[];
 
     if (parsed.q) {
       const q = parsed.q.toLowerCase();
@@ -90,4 +88,3 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

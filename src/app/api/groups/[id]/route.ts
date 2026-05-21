@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 
 const updateSchema = z.object({
@@ -13,15 +13,13 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("groups")
-      .select("id, name, created_at, updated_at")
-      .eq("id", id)
-      .single();
-
-    if (error) throw new HttpError(404, error.message);
-    return NextResponse.json({ group: data });
+    const row = getDb()
+      .prepare(
+        `select id, name, created_at, updated_at from groups where id = ?`
+      )
+      .get(id);
+    if (!row) throw new HttpError(404, "Group not found");
+    return NextResponse.json({ group: row });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -39,13 +37,14 @@ export async function PATCH(
     const body = updateSchema.parse(await req.json());
     if (body.name === undefined) throw new HttpError(400, "No updates provided");
 
-    const supabase = db();
-    const { error } = await supabase
-      .from("groups")
-      .update({ name: body.name })
-      .eq("id", id);
-
-    if (error) throw new HttpError(400, error.message);
+    try {
+      getDb()
+        .prepare(`update groups set name = ? where id = ?`)
+        .run(body.name, id);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to update group";
+      throw new HttpError(400, msg);
+    }
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -64,9 +63,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
-    const supabase = db();
-    const { error } = await supabase.from("groups").delete().eq("id", id);
-    if (error) throw new HttpError(400, error.message);
+    getDb().prepare(`delete from groups where id = ?`).run(id);
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -75,4 +72,3 @@ export async function DELETE(
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

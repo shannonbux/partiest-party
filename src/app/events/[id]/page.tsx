@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Button } from "@/components/ui/Button";
 import { Input, Textarea } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { Modal } from "@/components/ui/Modal";
 import type { RsvpStatus } from "@/lib/types";
 import { computeInvitedContacts } from "@/lib/invites";
 import { renderTemplate } from "@/lib/templates";
@@ -22,7 +23,7 @@ const RSVP_OPTIONS: Array<{ value: RsvpStatus; label: string }> = [
   { value: "yes", label: "Yes" },
   { value: "no", label: "No" },
   { value: "maybe", label: "Maybe" },
-  { value: "next_time", label: "Next time" },
+  { value: "next_time", label: "Regrets" },
   { value: "not_responded", label: "Not responded" },
 ];
 
@@ -53,8 +54,13 @@ export default function EventDetailPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [inviteContactId, setInviteContactId] = useState<string>("");
-  const [inviteGroupId, setInviteGroupId] = useState<string>("");
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isInviteOpen, setIsInviteOpen] = useState(false);
+  const [inviteSaving, setInviteSaving] = useState(false);
+  const [inviteContactIds, setInviteContactIds] = useState<Set<string>>(new Set());
+  const [inviteGroupIds, setInviteGroupIds] = useState<Set<string>>(new Set());
+  const [inviteMessage, setInviteMessage] = useState<string>("");
+  const [inviteSearch, setInviteSearch] = useState("");
 
   const invitedContacts = useMemo(() => {
     return computeInvitedContacts({
@@ -66,39 +72,60 @@ export default function EventDetailPage() {
     });
   }, [contacts, groups, groupMembers, invites, rsvps]);
 
-  const smsPreview = useMemo(() => {
-    if (!event) return null;
-    const example = invitedContacts[0]?.contact;
-    const d = new Date(event.starts_at);
-    const eventDate = d.toLocaleDateString();
-    const eventTime = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    const body = renderTemplate(event.message_template, {
-      firstName: example?.first_name ?? "Friend",
-      eventTitle: event.title,
-      eventDate,
-      eventTime,
-      eventDetails: event.details,
-    });
-    return { exampleName: example ? `${example.first_name} ${example.last_name}`.trim() : "Example", body };
-  }, [event, invitedContacts]);
+  const membersByGroupId = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const gm of groupMembers) {
+      const list = m.get(gm.group_id) ?? [];
+      list.push(gm.contact_id);
+      m.set(gm.group_id, list);
+    }
+    return m;
+  }, [groupMembers]);
 
-  const smsHref = useMemo(() => {
-    if (!event) return null;
-    const to = invitedContacts.map((x) => x.contact.phone_e164);
-    if (to.length === 0) return null;
+  const expandedInvitePhones = useMemo(() => {
+    const ids = new Set<string>();
+    for (const cid of inviteContactIds) ids.add(cid);
+    for (const gid of inviteGroupIds) {
+      for (const cid of membersByGroupId.get(gid) ?? []) ids.add(cid);
+    }
+    return Array.from(ids)
+      .map((id) => contacts.find((c) => c.id === id)?.phone_e164)
+      .filter((x): x is string => Boolean(x));
+  }, [inviteContactIds, inviteGroupIds, membersByGroupId, contacts]);
+
+  const whenText = useMemo(() => {
+    if (!event) return "";
     const d = new Date(event.starts_at);
-    const eventDate = d.toLocaleDateString();
-    const eventTime = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    // For multi-recipient, we render with a generic greeting.
-    const body = renderTemplate(event.message_template, {
-      firstName: "there",
-      eventTitle: event.title,
-      eventDate,
-      eventTime,
-      eventDetails: event.details,
-    });
-    return buildSmsHref({ toE164: to, body });
-  }, [event, invitedContacts]);
+    const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return `${date} • ${time}`;
+  }, [event]);
+
+  const invitePickerItems = useMemo(() => {
+    return [
+      ...groups.map((g) => ({
+        type: "group" as const,
+        id: g.id,
+        label: g.name,
+        sublabel: "Group",
+      })),
+      ...contacts.map((c) => ({
+        type: "contact" as const,
+        id: c.id,
+        label: `${c.first_name} ${c.last_name}`.trim(),
+        sublabel: c.phone_e164,
+      })),
+    ];
+  }, [groups, contacts]);
+
+  const filteredInvitePickerItems = useMemo(() => {
+    const q = inviteSearch.trim().toLowerCase();
+    if (!q) return invitePickerItems;
+    return invitePickerItems.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) || item.sublabel.toLowerCase().includes(q)
+    );
+  }, [invitePickerItems, inviteSearch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,12 +168,137 @@ export default function EventDetailPage() {
       if (!cancelled) setRsvps(rJson.rsvps);
       if (!cancelled) setGroupMembers(memberRows);
       if (!cancelled) setLoading(false);
+
+      // Initialize invite modal state from current invites + event template
+      const contactIds = new Set(
+        (invJson.invites ?? [])
+          .filter((i) => i.source === "contact" && i.contact_id)
+          .map((i) => i.contact_id as string)
+      );
+      const groupIds = new Set(
+        (invJson.invites ?? [])
+          .filter((i) => i.source === "group" && i.group_id)
+          .map((i) => i.group_id as string)
+      );
+      if (!cancelled) setInviteContactIds(contactIds);
+      if (!cancelled) setInviteGroupIds(groupIds);
+      if (!cancelled) setInviteMessage(eJson.event.message_template ?? "");
     }
     void load();
     return () => {
       cancelled = true;
     };
   }, [eventId]);
+
+  function toggleInviteContact(id: string, checked: boolean) {
+    setInviteContactIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleInviteGroup(id: string, checked: boolean) {
+    setInviteGroupIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  async function applyInvites() {
+    if (!event) return;
+    setInviteSaving(true);
+    setError(null);
+
+    const currentContactIds = new Set(
+      invites
+        .filter((i) => i.source === "contact" && i.contact_id)
+        .map((i) => i.contact_id as string)
+    );
+    const currentGroupIds = new Set(
+      invites
+        .filter((i) => i.source === "group" && i.group_id)
+        .map((i) => i.group_id as string)
+    );
+
+    const toAddContacts = Array.from(inviteContactIds).filter((id) => !currentContactIds.has(id));
+    const toRemoveContacts = Array.from(currentContactIds).filter((id) => !inviteContactIds.has(id));
+    const toAddGroups = Array.from(inviteGroupIds).filter((id) => !currentGroupIds.has(id));
+    const toRemoveGroups = Array.from(currentGroupIds).filter((id) => !inviteGroupIds.has(id));
+
+    for (const cid of toAddContacts) {
+      await fetch(`/api/events/${eventId}/invites`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ source: "contact", contactId: cid }),
+      });
+    }
+    for (const cid of toRemoveContacts) {
+      await fetch(`/api/events/${eventId}/invites`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ source: "contact", contactId: cid }),
+      });
+    }
+    for (const gid of toAddGroups) {
+      await fetch(`/api/events/${eventId}/invites`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ source: "group", groupId: gid }),
+      });
+    }
+    for (const gid of toRemoveGroups) {
+      await fetch(`/api/events/${eventId}/invites`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ source: "group", groupId: gid }),
+      });
+    }
+
+    // Persist message template onto event (same backend; uses existing PATCH)
+    await fetch(`/api/events/${eventId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageTemplate: inviteMessage }),
+    });
+
+    // Refresh invites + event
+    const [invRes, eRes] = await Promise.all([
+      fetch(`/api/events/${eventId}/invites`, { cache: "no-store" }),
+      fetch(`/api/events/${eventId}`, { cache: "no-store" }),
+    ]);
+    if (invRes.ok) {
+      const json = (await invRes.json()) as { invites: InviteRow[] };
+      setInvites(json.invites);
+    }
+    if (eRes.ok) {
+      const json = (await eRes.json()) as { event: EventRow };
+      setEvent(json.event);
+    }
+
+    setInviteSaving(false);
+  }
+
+  function sendInviteDraft() {
+    if (!event) return;
+    if (expandedInvitePhones.length === 0) return;
+
+    const d = new Date(event.starts_at);
+    const eventDate = d.toLocaleDateString();
+    const eventTime = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const body = renderTemplate(inviteMessage || event.message_template, {
+      firstName: "there",
+      eventTitle: event.title,
+      eventDate,
+      eventTime,
+      eventDetails: event.details,
+    });
+
+    window.location.href = buildSmsHref({ toE164: expandedInvitePhones, body });
+  }
 
   async function onSaveEvent(formData: FormData) {
     if (!event) return;
@@ -160,7 +312,8 @@ export default function EventDetailPage() {
       title: String(formData.get("title") ?? ""),
       startsAt,
       details: String(formData.get("details") ?? ""),
-      messageTemplate: String(formData.get("messageTemplate") ?? ""),
+      // Edit modal no longer edits message template; keep existing value on save.
+      messageTemplate: event.message_template,
     };
 
     const res = await fetch(`/api/events/${eventId}`, {
@@ -192,54 +345,6 @@ export default function EventDetailPage() {
     router.push("/events");
   }
 
-  async function addInvite(source: "contact" | "group", id: string) {
-    setError(null);
-    const payload =
-      source === "contact"
-        ? { source, contactId: id }
-        : { source, groupId: id };
-
-    const res = await fetch(`/api/events/${eventId}/invites`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const json = (await res.json().catch(() => null)) as { error?: string } | null;
-      setError(json?.error ?? "Failed to add invite");
-      return;
-    }
-    const refreshed = await fetch(`/api/events/${eventId}/invites`, { cache: "no-store" });
-    if (refreshed.ok) {
-      const json = (await refreshed.json()) as { invites: InviteRow[] };
-      setInvites(json.invites);
-    }
-  }
-
-  async function removeInvite(source: "contact" | "group", id: string) {
-    setError(null);
-    const payload =
-      source === "contact"
-        ? { source, contactId: id }
-        : { source, groupId: id };
-
-    const res = await fetch(`/api/events/${eventId}/invites`, {
-      method: "DELETE",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const json = (await res.json().catch(() => null)) as { error?: string } | null;
-      setError(json?.error ?? "Failed to remove invite");
-      return;
-    }
-    const refreshed = await fetch(`/api/events/${eventId}/invites`, { cache: "no-store" });
-    if (refreshed.ok) {
-      const json = (await refreshed.json()) as { invites: InviteRow[] };
-      setInvites(json.invites);
-    }
-  }
-
   async function setRsvp(contactId: string, status: RsvpStatus) {
     setError(null);
     const res = await fetch(`/api/events/${eventId}/rsvps`, {
@@ -259,184 +364,58 @@ export default function EventDetailPage() {
     });
   }
 
-  const contactInviteIds = useMemo(() => {
-    return new Set(invites.filter((i) => i.source === "contact" && i.contact_id).map((i) => i.contact_id as string));
-  }, [invites]);
-  const groupInviteIds = useMemo(() => {
-    return new Set(invites.filter((i) => i.source === "group" && i.group_id).map((i) => i.group_id as string));
-  }, [invites]);
-
   return (
     <div className="flex flex-col gap-6">
       <Card
         title={loading ? "Event" : event?.title ?? "Event"}
-        description="Edit event details, manage invites, and track RSVPs."
-        actions={<ButtonLink href="/events">Back</ButtonLink>}
+        description=""
+        actions={
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="secondary" onClick={() => setIsEditOpen(true)} disabled={!event}>
+              Edit
+            </Button>
+          </div>
+        }
       >
         {loading ? (
           <div className="text-sm text-zinc-700">Loading...</div>
         ) : event ? (
-          <form action={onSaveEvent} className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="title">Title</Label>
-              <Input id="title" name="title" defaultValue={event.title} required />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="startsAt">Date & time</Label>
-              <Input id="startsAt" name="startsAt" type="datetime-local" defaultValue={toDatetimeLocalValue(event.starts_at)} required />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="details">Details</Label>
-              <Textarea id="details" name="details" defaultValue={event.details} />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="messageTemplate">Message template</Label>
-              <Textarea id="messageTemplate" name="messageTemplate" defaultValue={event.message_template} />
-              <div className="text-xs text-zinc-600">
-                Placeholders: {"{firstName}"} {"{eventTitle}"} {"{eventDate}"} {"{eventTime}"} {"{eventDetails}"}
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-2">
+              <div className="text-sm text-zinc-700" suppressHydrationWarning>
+                <span className="font-medium text-zinc-900">When:</span> {whenText}
               </div>
+              {event.details ? (
+                <div className="text-sm text-zinc-700">
+                  <span className="font-medium text-zinc-900">Details:</span>{" "}
+                  {event.details}
+                </div>
+              ) : (
+                <div className="text-sm text-zinc-700">
+                  <span className="font-medium text-zinc-900">Details:</span>{" "}
+                  <span className="text-zinc-500">None</span>
+                </div>
+              )}
             </div>
+
             {error ? (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                 {error}
               </div>
             ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Button type="button" variant="danger" onClick={onDeleteEvent} disabled={saving}>
-                Delete event
+                Delete
               </Button>
-              <Button type="submit" disabled={saving}>
-                {saving ? "Saving..." : "Save"}
+              <Button type="button" onClick={() => setIsInviteOpen(true)} disabled={saving}>
+                Invite
               </Button>
             </div>
-          </form>
+          </div>
         ) : (
           <div className="text-sm text-zinc-700">Not found.</div>
         )}
-      </Card>
-
-      <Card title="Invites" description="Invite contacts and/or entire groups.">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            <div className="text-sm font-medium">Invite contact</div>
-            <div className="flex gap-2">
-              <select
-                className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm"
-                value={inviteContactId}
-                onChange={(e) => setInviteContactId(e.target.value)}
-              >
-                <option value="">Select a contact…</option>
-                {contacts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.first_name} {c.last_name} ({c.phone_e164})
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                disabled={!inviteContactId}
-                onClick={() => {
-                  void addInvite("contact", inviteContactId);
-                  setInviteContactId("");
-                }}
-              >
-                Add
-              </Button>
-            </div>
-          </div>
-          <div className="flex flex-col gap-2">
-            <div className="text-sm font-medium">Invite group</div>
-            <div className="flex gap-2">
-              <select
-                className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm"
-                value={inviteGroupId}
-                onChange={(e) => setInviteGroupId(e.target.value)}
-              >
-                <option value="">Select a group…</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                disabled={!inviteGroupId}
-                onClick={() => {
-                  void addInvite("group", inviteGroupId);
-                  setInviteGroupId("");
-                }}
-              >
-                Add
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-zinc-200">
-            <div className="border-b border-zinc-100 p-4 text-sm font-medium">
-              Invited contacts (direct)
-            </div>
-            <div className="p-4">
-              {Array.from(contactInviteIds).length === 0 ? (
-                <div className="text-sm text-zinc-700">None</div>
-              ) : (
-                <ul className="flex flex-col gap-2">
-                  {Array.from(contactInviteIds).map((cid) => {
-                    const c = contacts.find((x) => x.id === cid);
-                    if (!c) return null;
-                    return (
-                      <li key={cid} className="flex items-center justify-between gap-3">
-                        <div className="min-w-0 truncate text-sm">
-                          {c.first_name} {c.last_name}{" "}
-                          <span className="text-zinc-600">• {c.phone_e164}</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="text-sm font-medium text-red-700 underline underline-offset-4"
-                          onClick={() => void removeInvite("contact", cid)}
-                        >
-                          Remove
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-zinc-200">
-            <div className="border-b border-zinc-100 p-4 text-sm font-medium">
-              Invited groups
-            </div>
-            <div className="p-4">
-              {Array.from(groupInviteIds).length === 0 ? (
-                <div className="text-sm text-zinc-700">None</div>
-              ) : (
-                <ul className="flex flex-col gap-2">
-                  {Array.from(groupInviteIds).map((gid) => {
-                    const g = groups.find((x) => x.id === gid);
-                    if (!g) return null;
-                    return (
-                      <li key={gid} className="flex items-center justify-between gap-3">
-                        <div className="min-w-0 truncate text-sm">{g.name}</div>
-                        <button
-                          type="button"
-                          className="text-sm font-medium text-red-700 underline underline-offset-4"
-                          onClick={() => void removeInvite("group", gid)}
-                        >
-                          Remove
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
-        </div>
       </Card>
 
       <Card title="RSVPs" description="Expanded invited contacts list (includes group members).">
@@ -474,43 +453,152 @@ export default function EventDetailPage() {
         )}
       </Card>
 
-      <Card
-        title="Send SMS"
-        description="Opens your phone’s Messages app with a prefilled draft."
+      <Modal
+        title="Invite"
+        isOpen={isInviteOpen}
+        onClose={() => setIsInviteOpen(false)}
       >
-        {event ? (
-          <div className="flex flex-col gap-4">
-            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4">
-              <div className="text-xs font-medium text-zinc-700">Preview ({smsPreview?.exampleName ?? "Example"})</div>
-              <div className="mt-2 whitespace-pre-wrap text-sm text-zinc-900">
-                {smsPreview?.body ?? "Add invites to preview a personalized message."}
-              </div>
+        <div className="flex flex-col gap-5">
+          <div className="rounded-2xl border border-zinc-200">
+            <div className="border-b border-zinc-100 p-4 text-sm font-medium">
+              Contacts & Groups ({inviteContactIds.size + inviteGroupIds.size} selected)
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-zinc-600">
-                Recipients: {invitedContacts.length}
+            <div className="p-4">
+              <div className="mb-3">
+                <Input
+                  placeholder="Search contacts & groups…"
+                  value={inviteSearch}
+                  onChange={(e) => setInviteSearch(e.target.value)}
+                />
               </div>
-              {smsHref ? (
-                <a
-                  href={smsHref}
-                  className="inline-flex items-center justify-center rounded-xl bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
-                >
-                  Send from phone
-                </a>
-              ) : (
-                <div className="text-sm text-zinc-700">
-                  Invite at least one contact to enable sending.
-                </div>
-              )}
-            </div>
-            <div className="text-xs text-zinc-600">
-              Note: multi-recipient messages use a generic greeting; for truly personalized texts, send one-at-a-time (we can add that next).
+
+              {/* Single-column mixed list */}
+              <ul className="max-h-72 overflow-auto pr-2">
+                {filteredInvitePickerItems.map((item) => {
+                    const checked =
+                      item.type === "contact"
+                        ? inviteContactIds.has(item.id)
+                        : inviteGroupIds.has(item.id);
+                    return (
+                      <li key={`${item.type}:${item.id}`} className="py-1">
+                        <label className="flex items-center gap-3 text-sm">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (item.type === "contact")
+                                toggleInviteContact(item.id, e.target.checked);
+                              else toggleInviteGroup(item.id, e.target.checked);
+                            }}
+                          />
+                          <span className="min-w-0 truncate">
+                            {item.label}
+                            <span className="text-zinc-600"> • {item.sublabel}</span>
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+              </ul>
             </div>
           </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="inviteMessage">Message to send (editable)</Label>
+            <Textarea
+              id="inviteMessage"
+              value={inviteMessage}
+              onChange={(e) => setInviteMessage(e.target.value)}
+            />
+            <div className="text-xs text-zinc-600">
+              Tokens:{" "}
+              <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">
+                {"{{firstName}}"}
+              </code>{" "}
+              <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">
+                {"{{eventTitle}}"}
+              </code>{" "}
+              <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">
+                {"{{eventDate}}"}
+              </code>{" "}
+              <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">
+                {"{{eventTime}}"}
+              </code>{" "}
+              <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">
+                {"{{eventDetails}}"}
+              </code>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button
+              type="button"
+              disabled={expandedInvitePhones.length === 0}
+              onClick={sendInviteDraft}
+            >
+              Send
+            </Button>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-sm text-zinc-700">
+                <input type="checkbox" disabled className="h-4 w-4" /> cc to Kyle
+              </label>
+              <Button type="button" variant="secondary" onClick={applyInvites} disabled={inviteSaving}>
+                {inviteSaving ? "Saving..." : "Save"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        title="Edit event"
+        isOpen={isEditOpen}
+        onClose={() => setIsEditOpen(false)}
+      >
+        {event ? (
+          <form
+            action={async (formData) => {
+              await onSaveEvent(formData);
+              setIsEditOpen(false);
+            }}
+            className="flex flex-col gap-4"
+          >
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="title">Title</Label>
+              <Input id="title" name="title" defaultValue={event.title} required />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="startsAt">Date & time</Label>
+              <Input
+                id="startsAt"
+                name="startsAt"
+                type="datetime-local"
+                defaultValue={toDatetimeLocalValue(event.starts_at)}
+                required
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="details">Details</Label>
+              <Textarea id="details" name="details" defaultValue={event.details} />
+            </div>
+
+            {error ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {error}
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end">
+              <Button type="submit" disabled={saving}>
+                {saving ? "Saving..." : "Save"}
+              </Button>
+            </div>
+          </form>
         ) : (
-          <div className="text-sm text-zinc-700">Load an event to send.</div>
+          <div className="text-sm text-zinc-700">Load an event to edit.</div>
         )}
-      </Card>
+      </Modal>
     </div>
   );
 }

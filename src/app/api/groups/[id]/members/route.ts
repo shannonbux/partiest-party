@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 
 const addSchema = z.object({
@@ -13,16 +13,10 @@ export async function GET(
 ) {
   try {
     const { id: groupId } = await params;
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("group_members")
-      .select("contact_id")
-      .eq("group_id", groupId);
-
-    if (error) throw new HttpError(400, error.message);
-    return NextResponse.json({
-      members: (data ?? []).map((r) => r.contact_id as string),
-    });
+    const rows = getDb()
+      .prepare(`select contact_id from group_members where group_id = ?`)
+      .all(groupId) as Array<{ contact_id: string }>;
+    return NextResponse.json({ members: rows.map((r) => r.contact_id) });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -38,13 +32,16 @@ export async function POST(
   try {
     const { id: groupId } = await params;
     const body = addSchema.parse(await req.json());
-    const supabase = db();
-    const { error } = await supabase.from("group_members").insert({
-      group_id: groupId,
-      contact_id: body.contactId,
-    });
-
-    if (error) throw new HttpError(400, error.message);
+    try {
+      getDb()
+        .prepare(
+          `insert or ignore into group_members (group_id, contact_id) values (?, ?)`
+        )
+        .run(groupId, body.contactId);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to add member";
+      throw new HttpError(400, msg);
+    }
     return NextResponse.json({ ok: true }, { status: 201 });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -64,14 +61,11 @@ export async function DELETE(
   try {
     const { id: groupId } = await params;
     const body = addSchema.parse(await req.json());
-    const supabase = db();
-    const { error } = await supabase
-      .from("group_members")
-      .delete()
-      .eq("group_id", groupId)
-      .eq("contact_id", body.contactId);
-
-    if (error) throw new HttpError(400, error.message);
+    getDb()
+      .prepare(
+        `delete from group_members where group_id = ? and contact_id = ?`
+      )
+      .run(groupId, body.contactId);
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -83,4 +77,3 @@ export async function DELETE(
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

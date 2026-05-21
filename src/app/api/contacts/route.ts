@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { normalizePhoneToE164 } from "@/lib/phone";
 
@@ -12,15 +12,14 @@ const createSchema = z.object({
 });
 
 export async function GET() {
-  const supabase = db();
-  const { data, error } = await supabase
-    .from("contacts")
-    .select("id, first_name, last_name, phone_e164, note, created_at, updated_at")
-    .order("first_name", { ascending: true })
-    .order("last_name", { ascending: true });
-
-  if (error) throw new HttpError(500, error.message);
-  return NextResponse.json({ contacts: data ?? [] });
+  const rows = getDb()
+    .prepare(
+      `select id, first_name, last_name, phone_e164, note, created_at, updated_at
+       from contacts
+       order by lower(first_name) asc, lower(last_name) asc`
+    )
+    .all();
+  return NextResponse.json({ contacts: rows });
 }
 
 export async function POST(req: Request) {
@@ -29,20 +28,20 @@ export async function POST(req: Request) {
     const phoneE164 = normalizePhoneToE164(body.phone);
     if (!phoneE164) throw new HttpError(400, "Invalid phone number");
 
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("contacts")
-      .insert({
-        first_name: body.firstName,
-        last_name: body.lastName ?? "",
-        phone_e164: phoneE164,
-        note: body.note ?? "",
-      })
-      .select("id")
-      .single();
+    const id = crypto.randomUUID();
+    try {
+      getDb()
+        .prepare(
+          `insert into contacts (id, first_name, last_name, phone_e164, note)
+           values (?, ?, ?, ?, ?)`
+        )
+        .run(id, body.firstName, body.lastName ?? "", phoneE164, body.note ?? "");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to insert contact";
+      throw new HttpError(400, msg);
+    }
 
-    if (error) throw new HttpError(400, error.message);
-    return NextResponse.json({ id: data.id }, { status: 201 });
+    return NextResponse.json({ id }, { status: 201 });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -53,4 +52,3 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

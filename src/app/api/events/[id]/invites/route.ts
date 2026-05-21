@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 
 const addInviteSchema = z.object({
@@ -17,15 +17,15 @@ export async function GET(
 ) {
   try {
     const { id: eventId } = await params;
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("event_invites")
-      .select("id, source, contact_id, group_id, created_at")
-      .eq("event_id", eventId)
-      .order("created_at", { ascending: true });
-
-    if (error) throw new HttpError(400, error.message);
-    return NextResponse.json({ invites: data ?? [] });
+    const rows = getDb()
+      .prepare(
+        `select id, source, contact_id, group_id, created_at
+         from event_invites
+         where event_id = ?
+         order by created_at asc`
+      )
+      .all(eventId);
+    return NextResponse.json({ invites: rows });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -46,20 +46,22 @@ export async function POST(
     if (body.source === "group" && !body.groupId)
       throw new HttpError(400, "groupId required");
 
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("event_invites")
-      .insert({
-        event_id: eventId,
-        source: body.source,
-        contact_id: body.source === "contact" ? body.contactId : null,
-        group_id: body.source === "group" ? body.groupId : null,
-      })
-      .select("id")
-      .single();
+    const id = crypto.randomUUID();
+    const contactId = body.source === "contact" ? body.contactId : null;
+    const groupId = body.source === "group" ? body.groupId : null;
 
-    if (error) throw new HttpError(400, error.message);
-    return NextResponse.json({ id: data.id }, { status: 201 });
+    try {
+      getDb()
+        .prepare(
+          `insert into event_invites (id, event_id, source, contact_id, group_id)
+           values (?, ?, ?, ?, ?)`
+        )
+        .run(id, eventId, body.source, contactId, groupId);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to insert invite";
+      throw new HttpError(400, msg);
+    }
+    return NextResponse.json({ id }, { status: 201 });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -78,19 +80,22 @@ export async function DELETE(
   try {
     const { id: eventId } = await params;
     const body = removeInviteSchema.parse(await req.json());
-    const supabase = db();
 
-    let q = supabase.from("event_invites").delete().eq("event_id", eventId);
     if (body.source === "contact") {
       if (!body.contactId) throw new HttpError(400, "contactId required");
-      q = q.eq("contact_id", body.contactId);
+      getDb()
+        .prepare(
+          `delete from event_invites where event_id = ? and contact_id = ?`
+        )
+        .run(eventId, body.contactId);
     } else {
       if (!body.groupId) throw new HttpError(400, "groupId required");
-      q = q.eq("group_id", body.groupId);
+      getDb()
+        .prepare(
+          `delete from event_invites where event_id = ? and group_id = ?`
+        )
+        .run(eventId, body.groupId);
     }
-
-    const { error } = await q;
-    if (error) throw new HttpError(400, error.message);
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -102,4 +107,3 @@ export async function DELETE(
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

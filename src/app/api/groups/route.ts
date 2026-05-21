@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 
 const createSchema = z.object({
@@ -8,28 +8,28 @@ const createSchema = z.object({
 });
 
 export async function GET() {
-  const supabase = db();
-  const { data, error } = await supabase
-    .from("groups")
-    .select("id, name, created_at, updated_at")
-    .order("name", { ascending: true });
-
-  if (error) throw new HttpError(500, error.message);
-  return NextResponse.json({ groups: data ?? [] });
+  const rows = getDb()
+    .prepare(
+      `select id, name, created_at, updated_at
+       from groups order by lower(name) asc`
+    )
+    .all();
+  return NextResponse.json({ groups: rows });
 }
 
 export async function POST(req: Request) {
   try {
     const body = createSchema.parse(await req.json());
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("groups")
-      .insert({ name: body.name })
-      .select("id")
-      .single();
-
-    if (error) throw new HttpError(400, error.message);
-    return NextResponse.json({ id: data.id }, { status: 201 });
+    const id = crypto.randomUUID();
+    try {
+      getDb()
+        .prepare(`insert into groups (id, name) values (?, ?)`)
+        .run(id, body.name);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to insert group";
+      throw new HttpError(400, msg);
+    }
+    return NextResponse.json({ id }, { status: 201 });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -40,4 +40,3 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

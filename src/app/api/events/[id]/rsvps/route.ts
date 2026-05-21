@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import type { RsvpStatus } from "@/lib/types";
 
@@ -15,14 +15,13 @@ export async function GET(
 ) {
   try {
     const { id: eventId } = await params;
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("event_rsvps")
-      .select("event_id, contact_id, status, updated_at")
-      .eq("event_id", eventId);
-
-    if (error) throw new HttpError(400, error.message);
-    return NextResponse.json({ rsvps: data ?? [] });
+    const rows = getDb()
+      .prepare(
+        `select event_id, contact_id, status, updated_at
+         from event_rsvps where event_id = ?`
+      )
+      .all(eventId);
+    return NextResponse.json({ rsvps: rows });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -38,18 +37,22 @@ export async function PATCH(
   try {
     const { id: eventId } = await params;
     const body = upsertSchema.parse(await req.json());
-    const supabase = db();
-    const { error } = await supabase.from("event_rsvps").upsert(
-      {
-        event_id: eventId,
-        contact_id: body.contactId,
-        status: body.status,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "event_id,contact_id" }
-    );
+    const now = new Date().toISOString();
 
-    if (error) throw new HttpError(400, error.message);
+    try {
+      getDb()
+        .prepare(
+          `insert into event_rsvps (event_id, contact_id, status, updated_at)
+           values (?, ?, ?, ?)
+           on conflict(event_id, contact_id) do update set
+             status = excluded.status,
+             updated_at = excluded.updated_at`
+        )
+        .run(eventId, body.contactId, body.status, now);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to upsert rsvp";
+      throw new HttpError(400, msg);
+    }
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -61,4 +64,3 @@ export async function PATCH(
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

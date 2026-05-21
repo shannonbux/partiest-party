@@ -7,22 +7,6 @@ Single-user demo app for:
 - SMS templates with placeholders
 - Phone-first sending via native Messages using `sms:` deep links
 
-## Setup
-
-1) Create a Supabase project.
-
-2) In the Supabase **SQL Editor**, paste the **entire** contents of `supabase/schema.sql` and click **Run**. (If you see errors about a missing table, make sure you’re using the latest file from this repo—the script creates tables first, then the RSVP summary view.)
-
-3) Create a local env file:
-
-```bash
-cp .env.example .env.local
-```
-
-Fill in:
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY`
-
 ## Run
 
 ```bash
@@ -32,6 +16,10 @@ npm run dev
 
 Open `http://localhost:3000`.
 
+Data is stored in a local SQLite file at `data/app.db` (created on first run). To
+reset, stop the server and delete the `data/` directory. Set `SQLITE_PATH` to
+override the location.
+
 ## Notes
 
-- No auth is implemented; the server uses the Supabase service role key. Keep this private and for local/demo use only.
+- No auth is implemented; intended for local/demo use only.

@@ -1,46 +1,16 @@
 import { Card } from "@/components/ui/Card";
 import { ButtonLink } from "@/components/ui/Button";
 import Link from "next/link";
-import { db, isSupabaseConfigured } from "@/lib/db";
-import { isSchemaMissingError } from "@/lib/supabase-errors";
-import { DatabaseSetupCard } from "@/components/DatabaseSetupCard";
+import { getDb } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
 
 type GroupRow = { id: string; name: string };
 
 export default async function GroupsPage() {
-  if (!isSupabaseConfigured()) {
-    return (
-      <div className="flex flex-col gap-6">
-        <Card
-          title="Setup required"
-          description="Supabase env vars are missing, so the app can’t load groups yet."
-        >
-          <ol className="list-decimal pl-5 text-sm text-zinc-700">
-            <li>
-              Copy <code>.env.example</code> to <code>.env.local</code>
-            </li>
-            <li>
-              Set <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code>
-            </li>
-            <li>
-              Restart the dev server
-            </li>
-          </ol>
-        </Card>
-      </div>
-    );
-  }
-
-  const supabase = db();
-  const { data, error } = await supabase
-    .from("groups")
-    .select("id, name")
-    .order("name", { ascending: true });
-  if (error) {
-    if (isSchemaMissingError(error.message)) return <DatabaseSetupCard />;
-    throw new Error(error.message);
-  }
-  const groups = (data ?? []) as GroupRow[];
+  const groups = getDb()
+    .prepare(`select id, name from groups order by lower(name) asc`)
+    .all() as GroupRow[];
 
   return (
     <div className="flex flex-col gap-6">
@@ -72,4 +42,3 @@ export default async function GroupsPage() {
     </div>
   );
 }
-

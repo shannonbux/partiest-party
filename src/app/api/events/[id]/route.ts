@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 
 const updateSchema = z.object({
@@ -16,15 +16,14 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const supabase = db();
-    const { data, error } = await supabase
-      .from("events")
-      .select("id, title, starts_at, details, message_template, created_at, updated_at")
-      .eq("id", id)
-      .single();
-
-    if (error) throw new HttpError(404, error.message);
-    return NextResponse.json({ event: data });
+    const row = getDb()
+      .prepare(
+        `select id, title, starts_at, details, message_template, created_at, updated_at
+         from events where id = ?`
+      )
+      .get(id);
+    if (!row) throw new HttpError(404, "Event not found");
+    return NextResponse.json({ event: row });
   } catch (e) {
     if (e instanceof HttpError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -40,21 +39,40 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = updateSchema.parse(await req.json());
-    const updates: Record<string, unknown> = {};
 
-    if (body.title !== undefined) updates.title = body.title.trim();
-    if (body.startsAt !== undefined) updates.starts_at = body.startsAt;
-    if (body.details !== undefined) updates.details = body.details ?? "";
-    if (body.messageTemplate !== undefined)
-      updates.message_template = body.messageTemplate ?? "";
+    const sets: string[] = [];
+    const values: unknown[] = [];
 
-    if (Object.keys(updates).length === 0) {
+    if (body.title !== undefined) {
+      sets.push("title = ?");
+      values.push(body.title.trim());
+    }
+    if (body.startsAt !== undefined) {
+      sets.push("starts_at = ?");
+      values.push(body.startsAt);
+    }
+    if (body.details !== undefined) {
+      sets.push("details = ?");
+      values.push(body.details ?? "");
+    }
+    if (body.messageTemplate !== undefined) {
+      sets.push("message_template = ?");
+      values.push(body.messageTemplate ?? "");
+    }
+
+    if (sets.length === 0) {
       throw new HttpError(400, "No updates provided");
     }
 
-    const supabase = db();
-    const { error } = await supabase.from("events").update(updates).eq("id", id);
-    if (error) throw new HttpError(400, error.message);
+    values.push(id);
+    try {
+      getDb()
+        .prepare(`update events set ${sets.join(", ")} where id = ?`)
+        .run(...values);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to update event";
+      throw new HttpError(400, msg);
+    }
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -73,9 +91,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
-    const supabase = db();
-    const { error } = await supabase.from("events").delete().eq("id", id);
-    if (error) throw new HttpError(400, error.message);
+    getDb().prepare(`delete from events where id = ?`).run(id);
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof HttpError) {
@@ -84,4 +100,3 @@ export async function DELETE(
     return NextResponse.json({ error: "Unknown error" }, { status: 500 });
   }
 }
-

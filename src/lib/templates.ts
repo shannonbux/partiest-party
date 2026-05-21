@@ -17,9 +17,11 @@ const PLACEHOLDERS: Array<keyof TemplateContext> = [
 export function renderTemplate(template: string, ctx: TemplateContext): string {
   let out = template;
   for (const key of PLACEHOLDERS) {
-    const token = `{${key}}`;
+    const tokenSingle = `{${key}}`;
+    const tokenDouble = `{{${key}}}`;
     const value = (ctx[key] ?? "").toString();
-    out = out.split(token).join(value);
+    out = out.split(tokenSingle).join(value);
+    out = out.split(tokenDouble).join(value);
   }
   // Normalize whitespace a bit (helpful for designer iteration)
   out = out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();

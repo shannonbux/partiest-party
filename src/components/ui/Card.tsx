@@ -12,12 +12,18 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border border-zinc-200 bg-white">
-      <header className="flex flex-col gap-2 border-b border-zinc-100 p-5 sm:flex-row sm:items-start sm:justify-between">
+    <section
+      className="overflow-hidden rounded-[8px] border bg-[var(--paper-soft)]"
+      style={{ borderColor: "var(--line)", boxShadow: "var(--shadow-sm)" }}
+    >
+      <header
+        className="flex flex-col gap-2 border-b p-5 sm:flex-row sm:items-start sm:justify-between"
+        style={{ borderColor: "var(--line)" }}
+      >
         <div>
-          <div className="text-base font-semibold tracking-tight">{title}</div>
+          <div className="p-h3">{title}</div>
           {description ? (
-            <div className="mt-1 text-sm text-zinc-700">{description}</div>
+            <p className="p-body-sm mt-1">{description}</p>
           ) : null}
         </div>
         {actions ? <div className="shrink-0">{actions}</div> : null}
@@ -26,4 +32,3 @@ export function Card({
     </section>
   );
 }
-

@@ -1,4 +1,3 @@
-import { Card } from "@/components/ui/Card";
 import { getDb } from "@/lib/db";
 import { ContactsLayout } from "@/components/ContactsLayout";
 
@@ -39,9 +38,5 @@ export default async function ContactsPage() {
     created_at: createdAtById.get(r.contact_id) ?? new Date(0).toISOString(),
   }));
 
-  return (
-    <Card title="Partiest" description="Contacts">
-      <ContactsLayout rows={rows} />
-    </Card>
-  );
+  return <ContactsLayout rows={rows} />;
 }

@@ -1,4 +1,3 @@
-import { Card } from "@/components/ui/Card";
 import { getDb } from "@/lib/db";
 import { EventsLayout } from "@/components/EventsLayout";
 
@@ -37,13 +36,6 @@ export default async function EventsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <Card title="Partiest" description="Events">
-        <EventsLayout
-          events={events}
-          rsvpCountsByEventId={rsvpCountsByEventId}
-        />
-      </Card>
-    </div>
+    <EventsLayout events={events} rsvpCountsByEventId={rsvpCountsByEventId} />
   );
 }

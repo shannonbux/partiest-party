@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Modal } from "@/components/ui/Modal";
 import { Input, Textarea } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { Button } from "@/components/ui/Button";
+import { EventCover, paletteForId } from "@/components/ui/EventCover";
 
 type EventRow = {
   id: string;
@@ -19,6 +21,19 @@ type RsvpCounts = {
   regrets: number;
   notResponded: number;
 };
+
+function formatCoverDate(iso: string) {
+  const d = new Date(iso);
+  const day = d
+    .toLocaleDateString(undefined, { weekday: "short" })
+    .toUpperCase();
+  const month = d
+    .toLocaleDateString(undefined, { month: "short" })
+    .toUpperCase();
+  const date = d.getDate();
+  const hour = d.toLocaleTimeString([], { hour: "numeric" });
+  return `${day} · ${month} ${date} · ${hour}`;
+}
 
 export function EventsLayout({
   events,
@@ -40,8 +55,12 @@ export function EventsLayout({
       if (ts >= now) upcoming.push(e);
       else past.push(e);
     }
-    upcoming.sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
-    past.sort((a, b) => new Date(b.starts_at).getTime() - new Date(a.starts_at).getTime());
+    upcoming.sort(
+      (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
+    );
+    past.sort(
+      (a, b) => new Date(b.starts_at).getTime() - new Date(a.starts_at).getTime()
+    );
     return { upcoming, past };
   }, [events, now]);
 
@@ -61,7 +80,9 @@ export function EventsLayout({
     });
 
     if (!createRes.ok) {
-      const json = (await createRes.json().catch(() => null)) as { error?: string } | null;
+      const json = (await createRes.json().catch(() => null)) as {
+        error?: string;
+      } | null;
       setError(json?.error ?? "Failed to create event");
       setSaving(false);
       return;
@@ -75,108 +96,142 @@ export function EventsLayout({
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Events</h1>
+    <div className="flex flex-col gap-8">
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <h1 className="p-h1">Your events</h1>
+          <p className="p-body-sm mt-1">
+            {upcoming.length === 0
+              ? "Nothing on the calendar. Yet."
+              : upcoming.length === 1
+                ? "One thing coming up."
+                : `${upcoming.length} things coming up.`}
+          </p>
+        </div>
+      </div>
+
+      <section className="flex flex-col gap-4">
+        {upcoming.map((e) => {
+          const counts = rsvpCountsByEventId[e.id] ?? {
+            yes: 0,
+            no: 0,
+            regrets: 0,
+            notResponded: 0,
+          };
+          return (
+            <Link
+              key={e.id}
+              href={`/events/${e.id}`}
+              className="block overflow-hidden rounded-[8px] border bg-[var(--paper-soft)] transition-shadow duration-[180ms] hover:shadow-[var(--shadow-md)]"
+              style={{
+                borderColor: "var(--line)",
+                boxShadow: "var(--shadow-sm)",
+              }}
+            >
+              <EventCover
+                palette={paletteForId(e.id)}
+                title={e.title}
+                date={formatCoverDate(e.starts_at)}
+                height={200}
+              />
+              <div className="px-5 py-4">
+                <div className="flex items-center justify-between">
+                  <p className="p-meta">
+                    {counts.yes} yes · {counts.no} no · {counts.notResponded} no
+                    reply
+                  </p>
+                  <span
+                    className="text-[14px] font-semibold"
+                    style={{ color: "var(--success-deep)" }}
+                  >
+                    {counts.yes} yes
+                  </span>
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+
         <button
           type="button"
           onClick={() => setIsNewOpen(true)}
-          className="inline-flex items-center justify-center rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-50"
-          aria-label="New event"
+          className="flex flex-col items-center justify-center gap-2 rounded-[8px] border-[1.5px] border-dashed px-6 py-8 text-center transition-colors duration-[180ms] hover:bg-[var(--paper-soft)]"
+          style={{ borderColor: "var(--line-strong)" }}
         >
-          +
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden
+          >
+            <path
+              d="M12 5v14M5 12h14"
+              stroke="var(--cocoa)"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+          <div className="p-h4">Plan something</div>
+          <p className="p-body-sm max-w-[280px]">
+            Backyard hang, birthday, game night — whatever.
+          </p>
         </button>
-      </div>
+      </section>
 
-      <div className="rounded-2xl border border-zinc-200 bg-white p-5">
-        <div className="text-sm font-medium">Events</div>
-
-        <div className="mt-4">
-          <div className="text-sm font-semibold text-zinc-900">upcoming</div>
-          {upcoming.length === 0 ? (
-            <div className="mt-2 text-sm text-zinc-700">No upcoming events.</div>
-          ) : (
-            <ul className="mt-2 flex flex-col gap-3">
-              {upcoming.map((e) => {
-                const counts = rsvpCountsByEventId[e.id] ?? {
-                  yes: 0,
-                  no: 0,
-                  regrets: 0,
-                  notResponded: 0,
-                };
-                const d = new Date(e.starts_at);
-                return (
-                  <li key={e.id} className="flex items-start justify-between gap-4">
+      {past.length > 0 ? (
+        <section>
+          <h2 className="p-h3 mb-3">Past</h2>
+          <ul className="flex flex-col">
+            {past.map((e, i) => {
+              const counts = rsvpCountsByEventId[e.id] ?? {
+                yes: 0,
+                no: 0,
+                regrets: 0,
+                notResponded: 0,
+              };
+              const d = new Date(e.starts_at);
+              return (
+                <li
+                  key={e.id}
+                  className="py-3"
+                  style={{
+                    borderTop:
+                      i === 0 ? "1px solid var(--line)" : undefined,
+                    borderBottom: "1px solid var(--line)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-4">
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-zinc-900">
+                      <Link
+                        href={`/events/${e.id}`}
+                        className="p-body font-semibold hover:underline"
+                      >
                         {e.title}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap gap-x-5 gap-y-1 text-sm text-zinc-700">
-                        <span>
-                          {d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}{" "}
-                          {d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
-                        </span>
-                        <span>{counts.yes} “yes”</span>
-                        <span>{counts.no} “no”</span>
-                        <span>{counts.notResponded} “not responded”</span>
-                      </div>
+                      </Link>
+                      <p className="p-meta mt-0.5">
+                        {d.toLocaleDateString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}{" "}
+                        · {counts.yes} yes · {counts.no} no
+                      </p>
                     </div>
                     <Link
                       href={`/events/${e.id}`}
-                      className="shrink-0 text-sm font-medium text-zinc-900 underline underline-offset-4 hover:text-zinc-700"
+                      className="shrink-0 text-[14px] font-medium underline underline-offset-4"
+                      style={{ color: "var(--ink)" }}
                     >
                       View
                     </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-
-        <div className="mt-8">
-          <div className="text-sm font-semibold text-zinc-900">Past</div>
-          {past.length === 0 ? (
-            <div className="mt-2 text-sm text-zinc-700">No past events.</div>
-          ) : (
-            <ul className="mt-2 flex flex-col gap-3">
-              {past.map((e) => {
-                const counts = rsvpCountsByEventId[e.id] ?? {
-                  yes: 0,
-                  no: 0,
-                  regrets: 0,
-                  notResponded: 0,
-                };
-                const d = new Date(e.starts_at);
-                return (
-                  <li key={e.id} className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-zinc-900">
-                        {e.title}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap gap-x-5 gap-y-1 text-sm text-zinc-700">
-                        <span>
-                          {d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}{" "}
-                          {d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
-                        </span>
-                        <span>{counts.yes} “yes”</span>
-                        <span>{counts.no} “no”</span>
-                        <span>{counts.notResponded} “not responded”</span>
-                      </div>
-                    </div>
-                    <Link
-                      href={`/events/${e.id}`}
-                      className="shrink-0 text-sm font-medium text-zinc-900 underline underline-offset-4 hover:text-zinc-700"
-                    >
-                      View
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       <Modal
         title="New event"
@@ -188,42 +243,48 @@ export function EventsLayout({
       >
         <form action={onCreateEvent} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="title">Title</Label>
-            <Input id="title" name="title" required autoFocus />
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="startsAt">Date & time</Label>
-              <Input id="startsAt" name="startsAt" type="datetime-local" required />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="timeNote">Time</Label>
-              <Input id="timeNote" value="(included in Date field)" readOnly />
-            </div>
+            <Label htmlFor="title">What are you calling it?</Label>
+            <Input
+              id="title"
+              name="title"
+              placeholder="Backyard pizza night"
+              required
+              autoFocus
+            />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="details">Details</Label>
-            <Textarea id="details" name="details" />
+            <Label htmlFor="startsAt">When</Label>
+            <Input id="startsAt" name="startsAt" type="datetime-local" required />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="details">A note for guests (optional)</Label>
+            <Textarea
+              id="details"
+              name="details"
+              placeholder="Bring something to drink. Kids welcome."
+            />
           </div>
 
           {error ? (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            <div
+              className="rounded-[8px] border px-3 py-2 text-sm"
+              style={{
+                borderColor: "var(--danger)",
+                background: "var(--rust-tint)",
+                color: "var(--danger)",
+              }}
+            >
               {error}
             </div>
           ) : null}
 
-          <div className="flex items-center justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
-            >
-              {saving ? "Saving..." : "Save"}
-            </button>
+          <div className="flex items-center justify-end gap-3">
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Create event →"}
+            </Button>
           </div>
         </form>
       </Modal>
     </div>
   );
 }
-
